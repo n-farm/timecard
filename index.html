@@ -364,7 +364,7 @@ dialog label select{display:block;width:100%;margin-top:4px;font-size:17px;paddi
     <p class="fine-print" id="days-note"></p>
   </div>
   
-</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261121.w68"};</script><script>(function(root){
+</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261201.w70"};</script><script>(function(root){
 'use strict';
 const api={};
 api.id=()=>{if(root.crypto.randomUUID)return root.crypto.randomUUID();const bytes=root.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);};
@@ -876,9 +876,18 @@ const isAdmin=()=>data.session?.employee?.role==='管理者';
 /** 作業の記録（w64）を開く。中身は task.js */
 function openTasks(){if(dialog.open)dialog.close();view='tasks';try{history.pushState({tcTasks:1},'');}catch(e){}render();window.scrollTo(0,0);window.TCTasks?.open();}
 function openWork(){if(dialog.open)dialog.close();view='work';try{history.pushState({tcWork:1},'');}catch(e){}render();window.scrollTo(0,0);window.TCWork?.open();}
+/** w69：一覧から人のページ（日ごとの表も）へ入るときは履歴を1つ積む。スライド・Androidの戻るで従業員一覧へ戻る。
+    上の「＜ 最初の画面へ戻る」はそのまま（農園主 2026/12/01「スライドだけ」） */
+function adminEnter(emp){const was=admin.emp;admin.emp=emp;try{if(was)history.replaceState({tcAdmin:1,tcAdminEmp:1},'');else history.pushState({tcAdmin:1,tcAdminEmp:1},'');}catch(e){}renderAdmin();window.scrollTo(0,0);}
+function adminToList(){if(history.state?.tcAdminEmp){history.back();return;}admin.emp=null;renderAdmin();window.scrollTo(0,0);}
 function openAdmin(){if(!isAdmin())return;if(dialog.open)dialog.close();view='admin';admin.emp=null;try{history.pushState({tcAdmin:1},'');}catch(e){}render();window.scrollTo(0,0);loadAdmin();}
-async function loadAdmin(){const ym=monthOf(0).slice(0,7);admin.loading=true;admin.error='';renderAdmin();
-  try{const r=requireOk(await request('adminMonth',{token:data.session.token,deviceId:data.deviceId,ym}));admin.data=r;}catch(err){admin.error=err.message;}
+/** w70：管理画面は、前に受け取った内容（この端末に置いた今月分）をすぐ出し、裏で最新を受け取って入れ替える（2026/12/01 農園主「入る時に5秒以上待つ」） */
+const adminCacheKey=()=>'p02-admin-cache-'+(data.session?.employee?.id||'');
+function adminCacheRead(ym){try{const v=JSON.parse(localStorage.getItem(adminCacheKey())||'null');return v&&v.ym===ym&&Array.isArray(v.records)&&Array.isArray(v.employees)?v:null;}catch(e){return null;}}
+function adminCacheWrite(r){try{localStorage.setItem(adminCacheKey(),JSON.stringify(r));}catch(e){}}
+function adminCacheClear(){try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith('p02-admin-cache-'))localStorage.removeItem(k);}}catch(e){}}
+async function loadAdmin(){const ym=monthOf(0).slice(0,7);if(!admin.data||admin.data.ym!==ym)admin.data=adminCacheRead(ym)||admin.data;admin.loading=true;admin.error='';renderAdmin();
+  try{const r=requireOk(await request('adminMonth',{token:data.session.token,deviceId:data.deviceId,ym}));admin.data=r;adminCacheWrite(r);}catch(err){admin.error=err.message;}
   admin.loading=false;renderAdmin();}
 const adminRecs=id=>(admin.data?.records||[]).filter(p=>p.employeeId===id);
 const adminEmp=id=>(admin.data?.employees||[]).find(e=>e.id===id);
@@ -909,7 +918,7 @@ function adminDay(emp,date){const recs=adminRecs(emp.id),t=M.attendance(recs,dat
 async function adminAck(){const el=document.querySelector('[data-ack-emp]');if(!el)return;const e=adminEmp(el.dataset.ackEmp),r=adminDay(e,el.dataset.ackDate);
   const list=r.selfCancels.map(p=>({kind:p.kind,at:p.at,originalId:p.id,ack:true}));if(!list.length){dialog.close();return;}
   const res=requireOk(await request('adminSave',{token:data.session.token,deviceId:data.deviceId,employeeId:e.id,records:list,ym:monthOf(0).slice(0,7)}));
-  dialog.close();notify('確認しました。',false,3000);if(res.records)admin.data=res;else await loadAdmin();renderAdmin();}
+  dialog.close();notify('確認しました。',false,3000);if(res.records){admin.data=res;if(res.ym===monthOf(0).slice(0,7))adminCacheWrite(res);}else await loadAdmin();renderAdmin();}
 function renderAdmin(){const p=$('admin-panel');if(!p)return;const ym=monthOf(admin.month),hm=m=>Math.floor(m/60)+'<span>時間</span>'+(m%60?m%60+'<span>分</span>':'');
   document.querySelectorAll('[data-admin-month]').forEach(b=>b.classList.toggle('selected',Number(b.dataset.adminMonth)===admin.month));
   $('admin-title').textContent=Number(ym.slice(5,7))+'月の管理'+(admin.emp==='__grid'?'：日ごとの表':admin.emp?'：'+(adminEmp(admin.emp)?.name||''):'');
@@ -918,7 +927,8 @@ function renderAdmin(){const p=$('admin-panel');if(!p)return;const ym=monthOf(ad
   if(admin.error&&!admin.data){body.innerHTML=`<div class="error">${esc(admin.error)}</div><button class="soft-button" data-admin-reload>もう一度読み込む</button>`;return;}
   if(!admin.data){body.innerHTML='';return;}
   const status=admin.loading?'<p class="admin-status">最新の内容を読み込んでいます…</p>':admin.error?`<div class="error">${esc(admin.error)}</div><button class="soft-button" data-admin-reload>もう一度読み込む</button>`:'';
-  const regEmps=admin.data.employees.filter(e=>e.status!=='無効'||adminRecs(e.id).length),emps=byCat(regEmps);
+  /* w70：退職した人は、見ている月に記録がある時だけ出す（前は前月分も数えていて、12月にも11月に辞めた人が出た。2026/12/01 農園主） */
+  const viewYm=monthOf(admin.month).slice(0,7),regEmps=admin.data.employees.filter(e=>e.status!=='無効'||adminRecs(e.id).some(p=>M.day(p.at).slice(0,7)===viewYm)),emps=byCat(regEmps);
   if(!admin.emp){
     const items=[];emps.forEach(e=>adminDays().forEach(d=>{const r=adminDay(e,d);if((r.has||r.selfCancels.length)&&r.reasons.length)items.push({e,d,r});}));
     const totals=emps.map(e=>{let sum=0,days=0;adminDays().forEach(d=>{const r=adminDay(e,d);if(r.t.confirmedMinutes!==null){sum+=M.floor30(r.t.confirmedMinutes);days++;}});return{e,sum,days,check:items.filter(x=>x.e.id===e.id).length};});
@@ -1067,7 +1077,7 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('button,t
   if(b.dataset.authMode){authMode=b.dataset.authMode;render();}
   if(b.dataset.punch)preparePunch(b.dataset.punch).catch(err=>{busy=false;render();notify(err.message,true);});
   if(b.id==='home-link'||b.id==='admin-back-top'){if(dialog.open)dialog.close();if(view!=='main'){if(history.state?.tcDays||history.state?.tcAdmin||history.state?.tcWork||history.state?.tcTasks)history.back();else{view='main';render();}}window.scrollTo(0,0);}
-  if(b.dataset.adminOpen!==undefined)openAdmin();if(b.dataset.adminMonth!==undefined){admin.month=Number(b.dataset.adminMonth);if(admin.emp!=='__grid')admin.emp=null;renderAdmin();}if(b.dataset.adminSettings!==undefined)adminSettings();if(b.dataset.adminEmps!==undefined)adminEmps();if(b.dataset.gridOrder){try{localStorage.setItem('tc-grid-order',b.dataset.gridOrder);}catch(err){}renderAdmin();}if(b.dataset.adminGrid!==undefined){admin.emp='__grid';renderAdmin();window.scrollTo(0,0);}if(b.dataset.adminReload!==undefined)loadAdmin();if(b.dataset.adminEmp){admin.emp=b.dataset.adminEmp;renderAdmin();window.scrollTo(0,0);}if(b.dataset.adminList!==undefined){admin.emp=null;renderAdmin();window.scrollTo(0,0);}
+  if(b.dataset.adminOpen!==undefined)openAdmin();if(b.dataset.adminMonth!==undefined){admin.month=Number(b.dataset.adminMonth);if(admin.emp&&admin.emp!=='__grid')adminToList();else renderAdmin();}if(b.dataset.adminSettings!==undefined)adminSettings();if(b.dataset.adminEmps!==undefined)adminEmps();if(b.dataset.gridOrder){try{localStorage.setItem('tc-grid-order',b.dataset.gridOrder);}catch(err){}renderAdmin();}if(b.dataset.adminGrid!==undefined)adminEnter('__grid');if(b.dataset.adminReload!==undefined)loadAdmin();if(b.dataset.adminEmp)adminEnter(b.dataset.adminEmp);if(b.dataset.adminList!==undefined)adminToList();
   if(b.dataset.adminDay){const [id,d]=b.dataset.adminDay.split('|');adminEditDay(id,d);}
   if(b.id==='settings'){settings();/* 権限などはふだん取りに行かないので、⚙を開いた時に取り直して出し直す */if(data.session)refresh(false).then(()=>{if(dialog.open&&dialog.querySelector('.settings-name'))settings();});}if(b.dataset.day){if(dialog.open)dialog.close();editDay(b.dataset.day);}if(b.id==='days-open'){view='days';refresh(false).then(()=>{if(view==='days')render();});daysMonth=0;try{history.pushState({tcDays:1},'');}catch(e){}render();window.scrollTo(0,0);}if(b.id==='days-back'){if(history.state?.tcDays){history.back();}else{view='main';render();window.scrollTo(0,0);}}if(b.dataset.month!==undefined){daysMonth=Number(b.dataset.month);renderDays();}
   if(b.dataset.startToggle!==undefined){const f=b.closest('form');b.hidden=true;const st=f.querySelector('.start-text');if(st)st.hidden=true;f.querySelector('#start-wrap').hidden=false;f.dataset.startTouched='1';f.dataset.manual='false';updateWorkForm(f);f.elements.start_time.focus();}if(b.id==='sync')flush();if(b.dataset.close!==undefined)dialog.close();
@@ -1084,10 +1094,10 @@ document.addEventListener('click',async ev=>{const b=ev.target.closest('button,t
     if(b.dataset.adminCancel!==undefined){if(b.dataset.confirmed){await adminSaveDay(true);}else{b.dataset.confirmed='1';b.textContent='もう一度押すと「勤務なし」にします';}}
     if(b.dataset.action==='save-punch'&&pending)await savePunch();
     if(b.dataset.action==='test-mode'&&isAdmin()){const on=!data.testMode;await save(current=>({...current,testMode:on}));dialog.close();render();notify(on?'試験モードをオンにしました。':'試験モードをオフにしました。',false,4000);}
-    if(['logout','relogin'].includes(b.dataset.action)){if((data.queue.length||(window.TCWork?.pending(data.session?.employee?.id)||0)>0||(window.TCTasks?.pending(data.session?.employee?.id)||0)>0)&&b.dataset.action!=='relogin'){modal('<h2>未送信の記録があります</h2><p>先に送信するか、管理者に確認してください。記録を保護するため、ログアウトはまだ行いません。</p><div class="buttons"><button class="btn" data-close>戻る</button></div>');return;}if(data.session)$('login-name').value=data.session.employee.name;await save(current=>({...current,session:null,history:current.queue.length?current.history:[]}));verified=true;syncUrl();dialog.close();render();}
+    if(['logout','relogin'].includes(b.dataset.action)){if((data.queue.length||(window.TCWork?.pending(data.session?.employee?.id)||0)>0||(window.TCTasks?.pending(data.session?.employee?.id)||0)>0)&&b.dataset.action!=='relogin'){modal('<h2>未送信の記録があります</h2><p>先に送信するか、管理者に確認してください。記録を保護するため、ログアウトはまだ行いません。</p><div class="buttons"><button class="btn" data-close>戻る</button></div>');return;}if(data.session)$('login-name').value=data.session.employee.name;adminCacheClear();admin.data=null;await save(current=>({...current,session:null,history:current.queue.length?current.history:[]}));verified=true;syncUrl();dialog.close();render();}
   }catch(err){const el=$('dialog-error');if(el){el.hidden=false;el.textContent=err.message;}else notify(err.message,true);}
 });
-/* 日別の時間ページは、スライドやAndroidの戻るボタンでも打刻の画面へ戻れるようにする */window.addEventListener('popstate',()=>{if(view==='work'&&!history.state?.tcWork){view='main';const hd=$('hv-dialog');if(hd?.open)hd.close();render();window.scrollTo(0,0);return;}if(view==='tasks'&&!history.state?.tcTasks){view='main';const td=$('tk-dialog');if(td?.open)td.close();render();window.scrollTo(0,0);return;}if(view==='admin'&&!history.state?.tcAdmin){view='main';if(dialog.open)dialog.close();render();window.scrollTo(0,0);return;}if(view==='days'&&!history.state?.tcDays){view='main';if(dialog.open)dialog.close();render();window.scrollTo(0,0);}});
+/* 日別の時間ページは、スライドやAndroidの戻るボタンでも打刻の画面へ戻れるようにする */window.addEventListener('popstate',()=>{if(view==='work'&&!history.state?.tcWork){view='main';const hd=$('hv-dialog');if(hd?.open)hd.close();render();window.scrollTo(0,0);return;}if(view==='tasks'&&!history.state?.tcTasks){view='main';const td=$('tk-dialog');if(td?.open)td.close();render();window.scrollTo(0,0);return;}if(view==='admin'&&history.state?.tcAdmin&&!history.state?.tcAdminEmp&&admin.emp){admin.emp=null;if(dialog.open)dialog.close();renderAdmin();window.scrollTo(0,0);return;}if(view==='admin'&&!history.state?.tcAdmin){view='main';if(dialog.open)dialog.close();render();window.scrollTo(0,0);return;}if(view==='days'&&!history.state?.tcDays){view='main';if(dialog.open)dialog.close();render();window.scrollTo(0,0);}});
 $('auth-form').addEventListener('submit',authenticate);$('history-date').value=M.day(Date.now());/* iPhoneの日付選択の「リセット」で空になったら今日に戻す（空のままだと履歴が全部消えたように見える） */const historyDay=()=>{if(!$('history-date').value)$('history-date').value=M.day(Date.now());render();};$('history-date').addEventListener('change',historyDay);$('history-date').addEventListener('input',historyDay);$('history-date').addEventListener('blur',historyDay);
 document.addEventListener('submit',async ev=>{if(!['punch-form','day-form'].includes(ev.target.id))return;ev.preventDefault();if(ev.target.id==='day-form'){try{reviewDay();}catch(err){$('dialog-error').hidden=false;$('dialog-error').textContent=err.message;}return;}try{if(ev.target.id==='punch-form'&&pending){await savePunch();}}catch(err){$('dialog-error').hidden=false;$('dialog-error').textContent=err.message;}});
 document.addEventListener('input',ev=>{const form=ev.target.closest('form');if(form&&['lunch','lunch_custom','a_lunch'].includes(ev.target.name))form.dataset.lunchTouched='1';if(!form||!['punch-form','day-form'].includes(form.id))return;if(['start_time','time','in_time','out_time'].includes(ev.target.name)&&form.id==='day-form'||ev.target.name==='start_time'||ev.target.name==='in_time'&&form.id==='punch-form'){form.dataset.manual='false';updateWorkForm(form);}if(['confirmed_hours','confirmed_minutes'].includes(ev.target.name))form.dataset.manual='true';if(ev.target.name==='lunch_custom'){form.dataset.manual='false';updateWorkForm(form);}});
@@ -1168,6 +1178,11 @@ function write(){localStorage.setItem(key(owner),JSON.stringify(st));}
 function ensure(){const e=me();if(!e)return false;if(owner!==e.id){owner=e.id;st=read(owner);authProblem='';loadError='';pendingSave=null;openRow='';armed='';ui={date:today(),orchard:'',boxes:'',end:false,note:'',message:''};}return true;}
 const orchards=()=>st.server?.orchards||[];
 const orchard=id=>orchards().find(o=>o.id===id);
+/** w70：収穫だけマルチ／レギュラーに分ける園地（木柵の2園地。保存先の作業園地「収穫」＝分ける）。終了は園地で1つ。
+    選ぶ欄の値は「園地ID|区画」。区画のない記録（分ける前の分）は保存先でマルチとして返ってくる（2026/12/01 農園主） */
+const partsOf=id=>orchard(id)?.parts||null;
+const pick=v=>{const [id,part='']=String(v||'').split('|');return {id,part};};
+const placeName=x=>{const o=orchard(x.orchardId);return (o?.name||x.orchardName||x.orchardId)+(x.part&&o?.parts?'・'+x.part:'');};
 /** 園地の組：管理者が「今、候補に出す分」を選ぶ（極早生・早生・南柑・伊予柑・せとか。2026/11/11 農園主）。
     選んでいない組の園地は、上の園地の候補から外れるだけ（終了にはしない。下の一覧・記録・PC には残る）。組のない園地はいつも出す */
 const GROUPS=['極早生','早生','南柑','伊予柑','せとか'];
@@ -1191,7 +1206,7 @@ function records(){
     const i=q.originalId?list.findIndex(x=>x.id===q.originalId):-1,orig=i>=0?list[i]:null;
     if(i>=0)list.splice(i,1);if(q.cancel)continue;
     const o=orchard(q.orchardId);
-    list.push({firstAt:orig?(orig.firstAt||orig.createdAt):q.createdAt,id:q.id,employeeId:orig&&orig.employeeId!==e.id?orig.employeeId:e.id,name:orig&&orig.employeeId!==e.id?orig.name:e.name,date:q.date,year:yearOf(q.date,o),orchardId:q.orchardId,orchardName:o?.name||q.orchardId,boxes:q.boxes,end:q.end,note:q.note,createdAt:q.createdAt,originalId:q.originalId||'',judge:'',pending:true});
+    list.push({part:q.part||'',firstAt:orig?(orig.firstAt||orig.createdAt):q.createdAt,id:q.id,employeeId:orig&&orig.employeeId!==e.id?orig.employeeId:e.id,name:orig&&orig.employeeId!==e.id?orig.name:e.name,date:q.date,year:yearOf(q.date,o),orchardId:q.orchardId,orchardName:o?.name||q.orchardId,boxes:q.boxes,end:q.end,note:q.note,createdAt:q.createdAt,originalId:q.originalId||'',judge:'',pending:true});
   }
   return list;
 }
@@ -1220,7 +1235,7 @@ function enqueue(rec){
   try{write();}catch(e){st.queue.pop();throw Error('この端末に保存できませんでした。今回分はまだ記録されていません。');}
   render();setTimeout(flush,0);
 }
-const describe=q=>{const o=orchard(q.orchardId);return q.cancel?`${md(q.date)} ${o?.name||q.orchardId} の取消`:q.end==='再開'?`${o?.name||q.orchardId} の終わりの取り消し`:`${md(q.date)} ${o?.name||q.orchardId} ${q.boxes}箱${q.end==='終わり'?'（終わり）':''}`;};
+const describe=q=>{const o=orchard(q.orchardId),n=placeName(q);return q.cancel?`${md(q.date)} ${n} の取消`:q.end==='再開'?`${o?.name||q.orchardId} の終わりの取り消し`:`${md(q.date)} ${n} ${q.boxes}箱${q.end==='終わり'?'（終わり）':''}`;};
 function authError(err){
   if(['invalid-token','replaced','inactive'].includes(err.code)){authProblem='このスマホからは送れません。⚙からもう一度ログインしてください（まだ送れていない記録は消えません）。';return true;}
   if(err.code==='work-off'){authProblem='収穫の記録を使う設定になっていません。管理者に伝えてください（まだ送れていない記録は消えません）。';return true;}
@@ -1266,7 +1281,10 @@ function render(){
   const mainYear=rows.length?rows[0].y:yearOf(day);
   /* 候補：終わっていない園地のうち、管理者が今出している組 */
   const open=rows.filter(r=>!r.s.closed&&shown(r.o)),closedN=rows.filter(r=>r.s.closed).length,offN=rows.filter(r=>!r.s.closed&&!shown(r.o)).length;
-  if(ui.orchard&&!open.some(r=>r.o.id===ui.orchard))ui.orchard='';
+  if(ui.orchard&&!open.some(r=>r.o.id===pick(ui.orchard).id))ui.orchard='';
+  /* 区画ごとの箱数（管理者の候補・園地ごとの状況に出す） */
+  const partBoxes=(r,p)=>list.filter(x=>x.year===r.y&&x.orchardId===r.o.id&&x.part===p).reduce((n,x)=>n+x.boxes,0);
+  const opt=(r,p)=>{const v=p?r.o.id+'|'+p:r.o.id,n=p?partBoxes(r,p):r.s.boxes;return `<option value="${esc(v)}" ${ui.orchard===v?'selected':''}>${esc(r.o.name)}${p?'・'+esc(p):''}${n&&isAdmin()?`（${n}箱）`:''}${r.y!==mainYear?`・${r.y}年産`:''}</option>`;};
   /* 管理者以外は今日の記録だけを見る。園地ごとの状況（終了の切り替え）は管理者だけ（2026/11/10 農園主） */
   const view=isAdmin()?day:today();
   const at=x=>x.firstAt||x.createdAt,dayList=list.filter(x=>x.date===view&&x.boxes>0).sort((a,b)=>at(a)-at(b)),dayTotal=dayList.reduce((n,x)=>n+x.boxes,0);
@@ -1275,7 +1293,7 @@ function render(){
   <h2 class="hv-title">収穫の記録</h2>
   <div id="hv-form" class="hv-card">
     <label class="hv-field"><span>収穫した日</span><input type="date" id="hv-date" value="${esc(day)}" max="${today()}"></label>
-    <label class="hv-field"><span>園地</span><select id="hv-orchard"><option value="">園地を選んでください</option>${open.map(r=>`<option value="${esc(r.o.id)}" ${ui.orchard===r.o.id?'selected':''}>${esc(r.o.name)}${r.s.boxes&&isAdmin()?`（${r.s.boxes}箱）`:''}${r.y!==mainYear?`・${r.y}年産`:''}</option>`).join('')}</select></label>
+    <label class="hv-field"><span>園地</span><select id="hv-orchard"><option value="">園地を選んでください</option>${open.map(r=>r.o.parts?r.o.parts.map(p=>opt(r,p)).join(''):opt(r,'')).join('')}</select></label>
     ${closedN?`<p class="hv-hint">終わった園地（${closedN}）は候補に出ません。${isAdmin()?'下の一覧で確認できます。':''}</p>`:''}
     ${offN&&isAdmin()?`<p class="hv-hint">今出していない種類の園地（${offN}）も候補に出ません。下の「今、候補に出す園地」で選べます。</p>`:''}
     <div class="hv-field"><span>箱数</span>${boxPicker('hv-boxes',ui.boxes,'f')}</div>
@@ -1296,7 +1314,7 @@ function render(){
   <section class="hv-card">
     <h3 class="hv-h">園地ごとの状況（${mainYear}年産）</h3>
     <p class="hv-hint">園地を押すと「終了」（終了日はその園地の最後の収穫日。1箱も取っていない園地は終了日なし）。収穫中に戻すときは、その園地を2回押します。終了した園地は上の園地の候補から外れます（全員）。</p>
-    <div class="hv-table">${rows.map(r=>`<button type="button" class="hv-orow ${r.s.closed?'done':''}" data-hv-toggle="${esc(r.o.id)}" aria-pressed="${r.s.closed}"><span>${esc(r.o.name)}${r.y!==mainYear?`<small>${r.y}年産</small>`:''}</span><span class="n">${r.s.boxes?r.s.boxes+'箱':'—'}</span><span class="s">${r.s.closed&&armed==='reopen:'+r.o.id?'<b class="hv-arm">もう一度押すと収穫中に戻ります</b>':r.s.closed?`終了${r.s.start?`<small>${md(r.s.on)}</small>`:''}`:r.s.start?`収穫中<small>${md(r.s.start)}〜</small>`:''}</span></button>`).join('')}</div>
+    <div class="hv-table">${rows.map(r=>`<button type="button" class="hv-orow ${r.s.closed?'done':''}" data-hv-toggle="${esc(r.o.id)}" aria-pressed="${r.s.closed}"><span>${esc(r.o.name)}${r.y!==mainYear?`<small>${r.y}年産</small>`:''}${r.o.parts&&r.s.boxes?`<small>${r.o.parts.map(p=>`${esc(p)} ${partBoxes(r,p)}`).join('・')}</small>`:''}</span><span class="n">${r.s.boxes?r.s.boxes+'箱':'—'}</span><span class="s">${r.s.closed&&armed==='reopen:'+r.o.id?'<b class="hv-arm">もう一度押すと収穫中に戻ります</b>':r.s.closed?`終了${r.s.start?`<small>${md(r.s.on)}</small>`:''}`:r.s.start?`収穫中<small>${md(r.s.start)}〜</small>`:''}</span></button>`).join('')}</div>
   </section>`:''}`;
   if(keep&&$('hv-r-boxes')){$('hv-r-boxes').value=keep.b;$('hv-r-note').value=keep.n;}
 }
@@ -1321,11 +1339,12 @@ function boxPicker(id,value,kind){
 function setBoxes(kind,fn){const el=$(kind==='r'?'hv-r-boxes':'hv-boxes');if(!el)return;const n=Math.max(0,Math.min(MAX_BOXES,fn(Number(el.value)||0)));el.value=String(n);if(kind!=='r')ui.boxes=el.value;}
 /** その日の記録の1行（箱数の記録だけ。終了・収穫中の切り替えは出さない）。押すとその場で開き、箱数・メモを修正／削除（日付・園地の間違いは削除して入れ直す） */
 function recRow(x,can){
-  const head=`<span><b>${esc(orchard(x.orchardId)?.name||x.orchardName)}</b><small>${esc(x.name)}${x.pending?'・未送信':''}${x.note?'・'+esc(x.note):''}</small></span><span class="n">${x.boxes}箱</span>`;
+  const head=`<span><b>${esc(placeName(x))}</b><small>${esc(x.name)}${x.pending?'・未送信':''}${x.note?'・'+esc(x.note):''}</small></span><span class="n">${x.boxes}箱</span>`;
   if(!can)return `<div class="hv-rec">${head}<span></span></div>`;
   if(openRow!==x.id)return `<button type="button" class="hv-rec hv-rec-btn" data-hv-row="${esc(x.id)}">${head}<span class="hv-chev" aria-hidden="true">›</span></button>`;
   return `<div class="hv-rec-open" data-hv-open="${esc(x.id)}"><div class="hv-rec">${head}<button type="button" class="hv-small" data-hv-row="">閉じる</button></div>
     ${x.employeeId!==me().id?`<p class="hv-hint">${esc(x.name)}さんの記録を管理者として直します。</p>`:''}
+    ${partsOf(x.orchardId)&&!x.end?`<div class="hv-field"><span>マルチ／レギュラー</span><div class="hv-groups" role="group" aria-label="マルチ／レギュラー">${partsOf(x.orchardId).map(p=>`<button type="button" class="hv-group ${(ui.rowPart||x.part)===p?'on':''}" data-hv-part="${esc(p)}" aria-pressed="${(ui.rowPart||x.part)===p}">${esc(p)}</button>`).join('')}</div></div>`:''}
     ${boxPicker('hv-r-boxes',x.boxes,'r')}
     <label class="hv-field"><span>メモ</span><input id="hv-r-note" maxlength="200" autocomplete="off" autocorrect="off" value="${esc(x.note)}"></label>
     <p id="hv-r-error" class="hv-error" hidden></p>
@@ -1341,6 +1360,7 @@ function check(rec,ignoreId){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(rec.date))return '収穫した日を入れてください。';
   if(rec.date>today())return 'これからの日は入れられません。';
   const o=orchard(rec.orchardId);if(!o)return '園地を選んでください。';
+  if(o.parts&&!rec.end&&!o.parts.includes(rec.part))return `${o.name}は、マルチかレギュラーかを選んでください。`;
   if(!(Number.isInteger(rec.boxes)&&rec.boxes>=0&&rec.boxes<=MAX_BOXES))return `箱数は0〜${MAX_BOXES}で入れてください。`;
   if(!rec.boxes&&!rec.end)return '箱数を入れてください。';
   if(rec.originalId)return '';
@@ -1350,34 +1370,35 @@ function check(rec,ignoreId){
   return '';
 }
 function review(){
-  readForm();const rec={id:newId(),createdAt:Date.now(),date:ui.date,orchardId:ui.orchard,boxes:ui.boxes===''?0:Number(ui.boxes),end:'',note:ui.note};
+  readForm();const sel=pick(ui.orchard),rec={id:newId(),createdAt:Date.now(),date:ui.date,orchardId:sel.id,boxes:ui.boxes===''?0:Number(ui.boxes),end:'',note:ui.note};if(sel.part)rec.part=sel.part;
   const err=check(rec);if(err){ui.message=err;render();$('hv-error')?.scrollIntoView({block:'center'});return;}
   ui.message='';pendingSave=rec;const o=orchard(rec.orchardId),y=yearOf(rec.date,o),s=stateOf(records(),y,o.id);
-  dialog(`<h2 class="hv-dtitle">この内容で記録しますか？</h2><dl class="hv-dl"><dt>収穫した日</dt><dd>${md(rec.date)}（${y}年産）</dd><dt>園地</dt><dd>${esc(o.name)}</dd><dt>箱数</dt><dd><b>${rec.boxes}箱</b>${s.boxes?`<small>この園地の合計 ${s.boxes}→${s.boxes+rec.boxes}箱</small>`:''}</dd>${rec.end?'<dt>終わり</dt><dd><b>この園地の収穫はこれで終わり</b><small>全員の候補から外れます</small></dd>':''}${rec.note?`<dt>メモ</dt><dd>${esc(rec.note)}</dd>`:''}</dl><div class="hv-buttons"><button type="button" class="hv-small" data-hv-close>戻る</button><button type="button" class="hv-primary" id="hv-save">この内容で記録</button></div>`);
+  dialog(`<h2 class="hv-dtitle">この内容で記録しますか？</h2><dl class="hv-dl"><dt>収穫した日</dt><dd>${md(rec.date)}（${y}年産）</dd><dt>園地</dt><dd>${esc(placeName(rec))}</dd><dt>箱数</dt><dd><b>${rec.boxes}箱</b>${s.boxes?`<small>この園地の合計 ${s.boxes}→${s.boxes+rec.boxes}箱</small>`:''}</dd>${rec.end?'<dt>終わり</dt><dd><b>この園地の収穫はこれで終わり</b><small>全員の候補から外れます</small></dd>':''}${rec.note?`<dt>メモ</dt><dd>${esc(rec.note)}</dd>`:''}</dl><div class="hv-buttons"><button type="button" class="hv-small" data-hv-close>戻る</button><button type="button" class="hv-primary" id="hv-save">この内容で記録</button></div>`);
 }
 function save(){
   if(!pendingSave)return;const rec=pendingSave;
   try{enqueue(rec);}catch(err){dialog(`<p class="hv-error">${esc(err.message)}</p><div class="hv-buttons"><button type="button" class="hv-small" data-hv-close>閉じる</button></div>`);return;}
   const o=orchard(rec.orchardId);ui={date:rec.date,orchard:'',boxes:'',end:false,note:'',message:''};pendingSave=null;render();
-  sent(`${o.name} ${rec.boxes}箱を記録しました。`,rec.id);
+  sent(`${placeName(rec)} ${rec.boxes}箱を記録しました。`,rec.id);
 }
 function rowError(msg){const el=$('hv-r-error');if(el){el.hidden=false;el.textContent=msg;}}
 /** 開いた行を直す：箱数・終わり・メモだけ（日付・園地はそのまま） */
 function rowSave(){
   const x=records().find(r=>r.id===openRow);if(!x)return;
   const rec={id:newId(),createdAt:Date.now(),originalId:x.id,date:x.date,orchardId:x.orchardId,boxes:$('hv-r-boxes').value.trim()===''?0:Number($('hv-r-boxes').value),end:x.end||'',note:$('hv-r-note').value.trim()};
-  if(rec.boxes===x.boxes&&rec.note===(x.note||'')){openRow='';armed='';render();return;}
+  const part=partsOf(x.orchardId)&&!x.end?(ui.rowPart||x.part):'';if(part)rec.part=part;
+  if(rec.boxes===x.boxes&&rec.note===(x.note||'')&&(rec.part||'')===(x.part||'')){openRow='';armed='';ui.rowPart='';render();return;}
   const err=check(rec);if(err){rowError(err);return;}
   try{enqueue(rec);}catch(e){rowError(e.message);return;}
-  openRow='';armed='';render();sent('修正しました。',rec.id);
+  openRow='';armed='';ui.rowPart='';render();sent('修正しました。',rec.id);
 }
 /** 開いた行を消す（2回押し）。保存先には「取消」の行を足して残す */
 function rowDelete(){
   const x=records().find(r=>r.id===openRow);if(!x)return;
   if(armed!=='del:'+x.id){armed='del:'+x.id;render();return;}
-  const del={id:newId(),createdAt:Date.now(),originalId:x.id,cancel:true,date:x.date,orchardId:x.orchardId,boxes:x.boxes,end:x.end||'',note:x.note||''};
+  const del={id:newId(),createdAt:Date.now(),originalId:x.id,cancel:true,date:x.date,orchardId:x.orchardId,boxes:x.boxes,end:x.end||'',note:x.note||''};if(x.part)del.part=x.part;
   try{enqueue(del);}catch(e){rowError(e.message);return;}
-  openRow='';armed='';render();sent(`${orchard(x.orchardId)?.name||''} ${x.boxes}箱を削除しました。`,del.id);
+  openRow='';armed='';ui.rowPart='';render();sent(`${placeName(x)} ${x.boxes}箱を削除しました。`,del.id);
 }
 /** 園地を押すと 終了⇄収穫中。
  *  終了日＝押した時点で、その園地（その年産）の最後の収穫日。押した日・押し直しではずれない。箱数の記録がない園地だけ上の「収穫した日」。
@@ -1391,7 +1412,7 @@ function toggleOrchard(id){if(!isAdmin())return;
   const y=yearOf(day,o),lastDay=records().filter(x=>x.orchardId===id&&x.year===y&&x.boxes>0).reduce((m,x)=>x.date>m?x.date:m,''),endDay=s0.closed?day:(lastDay||day);
   const rec={id:newId(),createdAt:Date.now(),date:endDay,orchardId:id,boxes:0,end:s0.closed?'再開':'終わり',note:''};
   try{enqueue(rec);}catch(e){toast(e.message);return;}
-  if(!s0.closed&&ui.orchard===id)ui.orchard='';
+  if(!s0.closed&&pick(ui.orchard).id===id)ui.orchard='';
   sent(s0.closed?`${o.name}を収穫中に戻しました。`:`${o.name}を終了にしました${lastDay?`（終了日 ${md(endDay)}）`:''}。`,rec.id);
 }
 /* ===== 操作 ===== */
@@ -1406,7 +1427,8 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('button');
   else if(b.id==='hv-review')review();
   else if(b.dataset.hvSet){const [k,n]=b.dataset.hvSet.split(':');if(k==='f')readForm();setBoxes(k,()=>Number(n));}
   else if(b.dataset.hvAdd){const [k,n]=b.dataset.hvAdd.split(':');if(k==='f')readForm();setBoxes(k,v=>v+Number(n));}
-  else if(b.dataset.hvRow!==undefined){openRow=openRow===b.dataset.hvRow?'':b.dataset.hvRow;armed='';render();}
+  else if(b.dataset.hvRow!==undefined){openRow=openRow===b.dataset.hvRow?'':b.dataset.hvRow;armed='';ui.rowPart='';render();}
+  else if(b.dataset.hvPart){ui.rowPart=b.dataset.hvPart;render();}
   else if(b.dataset.hvToggle)toggleOrchard(b.dataset.hvToggle);
   else if(b.dataset.hvGroup){const g=b.dataset.hvGroup,on=groupsOn();setGroups(on.includes(g)?on.filter(x=>x!==g):GROUPS.filter(x=>x===g||on.includes(x)));}
   else if(b.hasAttribute('data-hv-close'))closeDialog();
