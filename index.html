@@ -364,7 +364,7 @@ dialog label select{display:block;width:100%;margin-top:4px;font-size:17px;paddi
     <p class="fine-print" id="days-note"></p>
   </div>
   
-</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261227.w73"};</script><script>(function(root){
+</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261227.w74"};</script><script>(function(root){
 'use strict';
 const api={};
 api.id=()=>{if(root.crypto.randomUUID)return root.crypto.randomUUID();const bytes=root.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);};
@@ -380,7 +380,10 @@ api.visible=records=>{
   /* 「取消」の行（管理者取消など）は、元の打刻を隠したうえで自分も表示しない */
   return records.filter(p=>!replaced.has(p.id)&&!/取消/.test(p.judge||'')).sort((a,b)=>a.at-b.at||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
 };
-api.effective=records=>api.visible(records).filter(p=>!p.error);
+/* w74：同じ記録の並びで何日分も計算するとき、並べ直すのは1回だけにする。api.fixed(records) で返した配列だけが対象（中身を書き換えない所でだけ使う） */
+const ready=new WeakMap();
+api.fixed=records=>{const list=records.slice();ready.set(list,api.visible(list).filter(p=>!p.error));return list;};
+api.effective=records=>ready.has(records)?ready.get(records).slice():api.visible(records).filter(p=>!p.error);
 api.minute=at=>Math.floor(at/60000);
 api.duration=minutes=>Math.floor(minutes/60)+'時間'+(minutes%60?minutes%60+'分':'');
 /** 始業時刻（0時からの分）。8:00→480。 */
@@ -429,6 +432,7 @@ api.floor30=minutes=>Math.floor(minutes/30)*30;
 api.roundOut=minuteOfDay=>{const r=minuteOfDay%30;return r>=25?minuteOfDay+30-r:minuteOfDay;};
 /** その月の合計。日ごとに30分未満を切り捨ててから足す（紙の出勤簿と同じ）。 */
 api.month=(records,date,startMinutes=null)=>{
+  records=api.fixed(records);
   const ym=date.slice(0,7),days=[...new Set(api.effective(records).map(p=>api.day(p.at)).filter(d=>d.slice(0,7)===ym))].sort();
   let shown=0,actual=0,done=0,open=0,check=0;const list=[];
   for(const d of days){const t=api.attendance(records,d,startMinutes);list.push({date:d,...t});if(t.confirmedMinutes!==null){shown+=api.floor30(t.confirmedMinutes);actual+=t.confirmedMinutes;done++;}else if(t.status==='勤務中')open++;else if(t.status!=='記録なし')check++;}
@@ -898,7 +902,11 @@ function adminCacheClear(){try{for(let i=localStorage.length-1;i>=0;i--){const k
 async function loadAdmin(){const ym=monthOf(0).slice(0,7);if(!admin.data||admin.data.ym!==ym)admin.data=adminCacheRead(ym)||admin.data;admin.loading=true;admin.error='';renderAdmin();
   try{const r=requireOk(await request('adminMonth',{token:data.session.token,deviceId:data.deviceId,ym}));admin.data=r;adminCacheWrite(r);}catch(err){admin.error=err.message;}
   admin.loading=false;renderAdmin();}
-const adminRecs=id=>(admin.data?.records||[]).filter(p=>p.employeeId===id);
+/* w74：人ごとの記録と、その日の状態は、受け取ったデータごとに1回だけ計算して使い回す（前は一覧だけで同じ日を2回計算していた）。
+   admin.data は受け取るたびに新しいものに替わるので、直した後に古い計算は残らない。日付が変わった時・始業が変わった時も計算し直す */
+const adminMemo=new WeakMap();
+function adminCalc(){if(!admin.data)return null;let m=adminMemo.get(admin.data);if(!m){m={recs:new Map(),days:new Map()};adminMemo.set(admin.data,m);}return m;}
+function adminRecs(id){const m=adminCalc();if(!m)return [];let r=m.recs.get(id);if(!r){r=M.fixed((admin.data.records||[]).filter(p=>p.employeeId===id));m.recs.set(id,r);}return r;}
 const adminEmp=id=>(admin.data?.employees||[]).find(e=>e.id===id);
 /** 従業員の並び（2026/11/10 農園主）：管理者 → 常勤 → 常勤バイト → バイター → 短期バイター → 未設定。同じ区分の中は登録順。
     人が増えても区分を変えても、この並び。権限が管理者の人の区分は「管理者」と出す（シートの区分は変えない） */
@@ -913,7 +921,8 @@ function adminDays(){const ym=monthOf(admin.month).slice(0,7),[y,m]=ym.split('-'
 const empStart=(emp,date)=>date===M.day(Date.now())||!Number.isInteger(emp.baseStart)?emp.startMinutes:emp.baseStart;
 /** 場所に問題がある打刻（範囲外・位置なし・精度が低い）。退勤のときに入れた始めた時刻などは位置を持たないので除く */
 const placeIssue=p=>/範囲外|位置なし|精度が低い/.test(p.judge||'');
-function adminDay(emp,date){const recs=adminRecs(emp.id),t=M.attendance(recs,date,empStart(emp,date)),dayRecs=M.effective(recs).filter(p=>M.day(p.at)===date),today=M.day(Date.now());
+function adminDay(emp,date){const m=adminCalc(),key=[emp.id,date,M.day(Date.now()),empStart(emp,date)].join('|');if(!m)return adminDayCalc(emp,date);let r=m.days.get(key);if(!r){r=adminDayCalc(emp,date);m.days.set(key,r);}return r;}
+function adminDayCalc(emp,date){const recs=adminRecs(emp.id),t=M.attendance(recs,date,empStart(emp,date)),dayRecs=M.effective(recs).filter(p=>M.day(p.at)===date),today=M.day(Date.now());
   const lone=t.status==='要確認'&&!dayRecs.some(p=>p.kind==='出勤')?dayRecs.find(p=>p.kind==='退勤'):null,touched=dayRecs.some(p=>/管理者/.test(p.judge||''));
   const onlyIn=dayRecs.length&&dayRecs.every(p=>p.kind==='出勤'),reasons=[];if(t.status==='要確認')reasons.push(lone?'出勤なし':onlyIn&&dayRecs.length===1&&date!==today?'退勤なし':'組み合わせ');if(t.status==='時間を確認')reasons.push('時間なし');if(t.status==='勤務中'&&date!==today)reasons.push('退勤なし');
   /* 場所は、管理者や本人が直したあとも「押したときの記録」で見る */
