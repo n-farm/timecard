@@ -364,7 +364,7 @@ dialog label select{display:block;width:100%;margin-top:4px;font-size:17px;paddi
     <p class="fine-print" id="days-note"></p>
   </div>
   
-</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261201.w70"};</script><script>(function(root){
+</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261226.w72"};</script><script>(function(root){
 'use strict';
 const api={};
 api.id=()=>{if(root.crypto.randomUUID)return root.crypto.randomUUID();const bytes=root.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);};
@@ -609,9 +609,11 @@ async function authenticate(ev){
     window.TCWork?.wake();window.TCTasks?.wake();
   }catch(err){authError(err);}finally{busy=false;render();flush();}
 }
+/** 最新の内容（me の返事。w72 からは打刻の返事にも入っている）を端末に入れる */
+async function applyMe(r,token){await save(current=>current.session?.token===token?({...current,session:{...current.session,employee:r.employee,places:Array.isArray(r.places)?r.places:(current.session.places||[]),year:r.year||null},history:r.history||[],closed:false}):current);verified=true;available=true;syncUrl();}
 async function refresh(sendPending=true){
   if(!data.session||navigator.onLine===false)return;const token=data.session.token;
-  try{const r=requireOk(await request('me',{token:data.session.token,deviceId:data.deviceId}));if(data.session?.token!==token)return;await save(current=>current.session?.token===token?({...current,session:{...current.session,employee:r.employee,places:Array.isArray(r.places)?r.places:(current.session.places||[]),year:r.year||null},history:r.history||[],closed:false}):current);verified=true;available=true;syncUrl();}
+  try{const r=requireOk(await request('me',{token:data.session.token,deviceId:data.deviceId}));if(data.session?.token!==token)return;await applyMe(r,token);}
   catch(err){if(err.code==='inactive'){if(dialog.open)dialog.close();view='main';await save(current=>({...current,closed:true}));}
     else if(['replaced','invalid-token'].includes(err.code)){
     verified=false;notify(err.message,true);
@@ -626,7 +628,8 @@ async function flush(){
     const ids=new Set((r.results||[]).filter(x=>['saved','duplicate'].includes(x.status)).map(x=>x.id));
     progress=ids.size>0;
     await save(current=>({...current,queue:M.apply(current.queue,r.results||[]),history:M.merge(current.history,batch.filter(q=>ids.has(q.record.id)).map(q=>({...q.record,employeeId:q.employeeId,name:q.name,sent:true})))}));
-    if(ids.size){await refresh(false);if(!data.queue.some(q=>!q.error)&&!quietSend)notify('記録しました（送信済み）。',false,4000);}
+    /* w72：打刻の返事に最新の内容があれば、続けて me を呼ばない（通信が1回で済む） */
+    if(ids.size){if(r.me?.ok&&r.me.employee&&data.session?.token===next.token)await applyMe(r.me,next.token);else await refresh(false);if(!data.queue.some(q=>!q.error)&&!quietSend)notify('記録しました（送信済み）。',false,4000);}
   }catch(err){if(['invalid-token','inactive','replaced'].includes(err.code)){const ids=new Set(batch.map(q=>q.record.id));await save(current=>({...current,queue:current.queue.map(q=>ids.has(q.record.id)?{...q,error:err.message}:q)}));if(data.session?.token===next.token)verified=false;progress=true;}notify(err.message,true);}finally{sending=false;render();}
   if(data.queue.some(q=>!q.error)&&progress)setTimeout(flush,500);
 }
