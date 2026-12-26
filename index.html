@@ -364,12 +364,17 @@ dialog label select{display:block;width:100%;margin-top:4px;font-size:17px;paddi
     <p class="fine-print" id="days-note"></p>
   </div>
   
-</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261226.w72"};</script><script>(function(root){
+</main><dialog id="modal"><div id="modal-body"></div></dialog><script>window.P02_WEB={"apiUrl":"https://script.google.com/macros/s/AKfycby-w8l6me8DyQfZX5PXZDLk5PXUTVT-BY3xomKUANceDVHtCn_QrUrFfLp6pu7iZdF1tg/exec","version":"20261227.w73"};</script><script>(function(root){
 'use strict';
 const api={};
 api.id=()=>{if(root.crypto.randomUUID)return root.crypto.randomUUID();const bytes=root.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);};
-api.day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
-api.time=at=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(at));
+/* w72：日付・時刻は日本時間（夏時間がなく、いつも UTC+9）なので、9時間足して計算する。
+   前は呼ぶたびに日付の書式（Intl.DateTimeFormat）を作っていて、管理画面では「記録の数×日数×人数」回呼ぶため、月末に近いほど遅かった
+   （2026/12/26 農園主「管理者の画面ボタンを押した後が遅い」。合成データで12/5まで約6秒、12/15まででは画面が落ちた）。読めない日時は前と同じくエラー */
+const JST_MS=9*3600000,badDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'});
+const jstIso=at=>{const t=new Date(at).getTime();if(!Number.isFinite(t))badDay.format(new Date(at));return new Date(t+JST_MS).toISOString();};
+api.day=at=>jstIso(at).slice(0,10);
+api.time=at=>jstIso(at).slice(11,16);
 api.visible=records=>{
   const replaced=new Set(records.filter(p=>!p.error).map(p=>p.originalId).filter(Boolean));
   /* 「取消」の行（管理者取消など）は、元の打刻を隠したうえで自分も表示しない */
@@ -587,7 +592,8 @@ function render(){
 }
 /** 0:00〜4:59は退勤を押せない（画面だけ。保存先では止めない）。前日の押し忘れは「日別の時間」から入れてもらう */
 function nightState(){const night=isNight();for(const b of document.querySelectorAll('[data-punch]'))b.disabled=busy||!verified||night;$('night-note').hidden=!night||!data.session;}
-function tick(){const now=Date.now();$('clock-date').textContent=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'long',day:'numeric',weekday:'long'}).format(now);$('clock').textContent=M.time(now);const date=M.day(now);$('today-label').textContent=date.replaceAll('-',' / ');if(data.session){nightState();const rows=ownHistory(),t=M.attendance(rows,date,startOf()),mo=M.month(rows,date,startOf()),hm=m=>Math.floor(m/60)+'<span>時間</span>'+(m%60?m%60+'<span>分</span>':'');
+const clockDateFmt=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'long',day:'numeric',weekday:'long'});
+function tick(){const now=Date.now();$('clock-date').textContent=clockDateFmt.format(now);$('clock').textContent=M.time(now);const date=M.day(now);$('today-label').textContent=date.replaceAll('-',' / ');if(data.session){nightState();const rows=ownHistory(),t=M.attendance(rows,date,startOf()),mo=M.month(rows,date,startOf()),hm=m=>Math.floor(m/60)+'<span>時間</span>'+(m%60?m%60+'<span>分</span>':'');
   const lone=t.status==='要確認'?onlyOut(rows,date):null,from=t.inRec?M.countFrom(t.inRec.at,t.startMinutes??startOf()):null;
   $('work-total').innerHTML=t.confirmedMinutes!==null?hm(M.floor30(t.confirmedMinutes)):t.status==='勤務中'&&from!==null?esc(M.hm(from-Math.floor(Date.parse(date+'T00:00:00+09:00')/60000)))+'<span>～</span>勤務中':t.status==='記録なし'?'—':'確認が必要';
   $('month-label').textContent=Number(date.slice(5,7))+'月の合計';$('month-total').innerHTML=hm(mo.shownMinutes);}}
